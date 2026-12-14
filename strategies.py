@@ -22,7 +22,30 @@ def calculateRisk(weight1, volatility1, volatility2, correlation):
     covariance = correlation * volatility1 * volatility2
     variance = (weight1 ** 2 * volatility1 ** 2 + weight2 ** 2 * volatility2 ** 2
                 + 2 * weight1 * weight2 * covariance)
-    return {"covariance": covariance, "variance": variance, "stdDev": float(np.sqrt(variance))}
+    return {"covariance": covariance, "variance": variance, "stdDev": float(np.sqrt(max(variance, 0)))}
+
+
+def calculateMinVariance(volatility1, volatility2, correlation):
+    #Weight in asset 1 that gives the lowest possible portfolio risk
+    covariance = correlation * volatility1 * volatility2
+    denominator = volatility1 ** 2 + volatility2 ** 2 - 2 * covariance
+    if denominator == 0:
+        return 0.5
+    weight = (volatility2 ** 2 - covariance) / denominator
+    return min(max(weight, 0), 1)  #no short selling
+
+
+def analyzeDiversification(return1, volatility1, return2, volatility2, correlation, riskFreeRate, weights=None):
+    #Return, risk and Sharpe ratio for each mix (default: 0% to 100% in steps of 5%)
+    if weights is None:
+        weights = np.linspace(0, 1, 21)
+    rows = []
+    for weight in weights:
+        expectedReturn = calculatePortfolioReturn(weight, return1, return2)
+        risk = calculateRisk(weight, volatility1, volatility2, correlation)["stdDev"]
+        sharpe = (expectedReturn - riskFreeRate) / risk if risk > 0 else 0
+        rows.append({"weight": float(weight), "return": expectedReturn, "risk": risk, "sharpe": sharpe})
+    return rows
 
 
 def compareStrategies(inputs, settings, seed=None):

@@ -73,3 +73,47 @@ def createComparisonGraph(figure, strategyResults, goalAmount):
     rightAx.set_ylabel("Percent of simulations")
     rightAx.tick_params(axis="x", labelsize=8)
     figure.tight_layout()
+
+def createStressGraph(figure, stressResults):
+    figure.clear()
+    ax = figure.add_subplot(111)
+    names = [result["name"].replace(" (", "\n(") for result in stressResults]
+    medians = [result["median"] for result in stressResults]
+    badCases = [result["percentile10"] for result in stressResults]
+    positions = np.arange(len(names))
+    ax.bar(positions - 0.2, medians, width=0.4, color="#2471a3", label="Median")
+    ax.bar(positions + 0.2, badCases, width=0.4, color="#c0392b", label="10th percentile")
+    #Goal for each scenario (it's higher in the high-inflation case)
+    ax.scatter(positions, [result["goal"] for result in stressResults], marker="_", s=900,
+               color="#27ae60", linewidths=3, label="Goal", zorder=3)
+    for position, result in zip(positions, stressResults):
+        ax.text(position, max(result["median"], result["goal"]) * 1.03,
+                f"{result['probability']:.0%} chance", ha="center", fontsize=9)
+    ax.set_xticks(positions, names, fontsize=8)
+    ax.set_title("Stress Test: Ending Balance Under Bad Markets")
+    ax.yaxis.set_major_formatter(formatDollars)
+    ax.grid(axis="y", alpha=0.3)
+    ax.set_ylim(0, max(max(medians), max(result["goal"] for result in stressResults)) * 1.25)
+    ax.legend(loc="upper left", ncol=3, fontsize=8, markerscale=0.4)
+    figure.tight_layout()
+
+
+def createDiversificationGraph(figure, curves, userCorrelation, currentRow, minVarianceRow):
+    #curves: {correlation: rows from analyzeDiversification}
+    figure.clear()
+    ax = figure.add_subplot(111)
+    for correlation, rows in curves.items():
+        isUser = correlation == userCorrelation
+        ax.plot([row["risk"] * 100 for row in rows], [row["return"] * 100 for row in rows],
+                linewidth=2.5 if isUser else 1, alpha=1 if isUser else 0.5,
+                label=f"Correlation {correlation:+.1f}" + (" (yours)" if isUser else ""))
+    ax.scatter(currentRow["risk"] * 100, currentRow["return"] * 100, color="black", zorder=3,
+               label="Your current mix")
+    ax.scatter(minVarianceRow["risk"] * 100, minVarianceRow["return"] * 100, color="gold", edgecolor="black",
+               marker="*", s=250, zorder=3, label="Lowest-risk mix")
+    ax.set_title("Diversification: Risk vs Return for Every Mix")
+    ax.set_xlabel("Portfolio risk / standard deviation (%)")
+    ax.set_ylabel("Expected return (%)")
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8)
+    figure.tight_layout()

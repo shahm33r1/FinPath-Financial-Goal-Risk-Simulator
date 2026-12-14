@@ -4,7 +4,7 @@ from finance import calculateArithmeticReturn, calculateGeometricReturn
 
 
 def runSimulation(currentSavings, monthlyContribution, annualReturn, annualVolatility,
-                  years, numSimulations=1000, seed=None):
+                  years, numSimulations=1000, seed=None, crashMonth=None, crashSize=-0.3):
     if annualVolatility < 0:
         raise ValueError("Volatility cannot be negative.")
     if numSimulations < 1:
@@ -17,6 +17,9 @@ def runSimulation(currentSavings, monthlyContribution, annualReturn, annualVolat
     rng = np.random.default_rng(seed)
     monthlyReturns = rng.normal(monthlyMean, monthlyStd, size=(numSimulations, months))
     monthlyReturns = np.maximum(monthlyReturns, -1)  # can't lose more than 100%
+    if crashMonth is not None:
+        #Stress test: force a market crash in one month for every simulation
+        monthlyReturns[:, crashMonth - 1] = crashSize
 
     #balances[i, m] = balance of simulation i after month m
     balances = np.zeros((numSimulations, months + 1))
@@ -46,3 +49,34 @@ def summarizeResults(simResults, goalAmount):
         "arithmeticReturn": float(arithmeticAnnual),
         "geometricReturn": float((1 + geometricMonthly) ** 12 - 1),
     }
+
+
+def runStressTest(inputs, annualVolatility, numSimulations=1000, seed=None):
+    #Reruns the simulation under bad market conditions, all with the same random draws
+    if seed is None:
+        seed = int(np.random.randint(0, 1000000))
+    years = inputs["years"]
+    goal = inputs["goalAmount"]
+    inflation = inputs["inflationRate"]
+    highInflation = inflation + 0.03
+
+    #(name, annual return, crash month, goal amount, inflation)
+    scenarios = [
+        ("Base case", inputs["annualReturn"], None, goal, inflation),
+        ("Crash after year 1 (-30%)", inputs["annualReturn"], 12, goal, inflation),
+        ("Crash in final month (-30%)", inputs["annualReturn"], years * 12, goal, inflation),
+        ("Low returns (half expected)", inputs["annualReturn"] / 2, None, goal, inflation),
+        ("High inflation (+3%)", inputs["annualReturn"], None,
+         goal * ((1 + highInflation) / (1 + inflation)) ** years, highInflation),
+    ]
+
+    results = []
+    for name, annualReturn, crashMonth, goalAmount, inflationRate in scenarios:
+        simResults = runSimulation(inputs["currentSavings"], inputs["monthlyContribution"], annualReturn,
+                                   annualVolatility, years, numSimulations, seed, crashMonth)
+        summary = summarizeResults(simResults, goalAmount)
+        summary["name"] = name
+        summary["goal"] = goalAmount
+        summary["realMedian"] = summary["median"] / (1 + inflationRate) ** years
+        results.append(summary)
+    return results

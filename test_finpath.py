@@ -1,4 +1,6 @@
 #FinPath tests run with: python -m unittest discover
+import os
+import tempfile
 import unittest
 import numpy as np
 
@@ -6,8 +8,10 @@ from finance import (calculateFutureValue, calculateAnnuityValue, calculateSavin
                      calculateRequiredContribution, calculateInflation, calculateRealReturn,
                      calculateArithmeticReturn, calculateGeometricReturn, calculateGrowthPath,
                      calculateGoal, checkInputs)
-from simulation import runSimulation, summarizeResults
-from strategies import calculatePortfolioReturn, calculateRisk, compareStrategies
+from simulation import runSimulation, summarizeResults, runStressTest
+from strategies import (calculatePortfolioReturn, calculateRisk, compareStrategies,
+                        calculateMinVariance, analyzeDiversification)
+from reports import saveScenario, loadScenario, exportComparison, createReport
 
 
 def sampleInputs():
@@ -126,6 +130,72 @@ class TestStrategies(unittest.TestCase):
         self.assertAlmostEqual(cash["median"], cash["projectedBalance"])
         self.assertAlmostEqual(diversified["expectedReturn"], 0.058)
         self.assertLess(diversified["volatility"], risky["volatility"])
+
+
+    def testMinVariance(self):
+        # sigma1=20%, sigma2=10%, no correlation: w1 = 0.01 / (0.04 + 0.01) = 0.2
+        self.assertAlmostEqual(calculateMinVariance(0.2, 0.1, 0), 0.2)
+        self.assertEqual(calculateMinVariance(0.2, 0.1, 1), 0)  # no short selling
+
+    def testDiversificationAnalysis(self):
+        rows = analyzeDiversification(0.08, 0.2, 0.04, 0.1, 0, 0.02)
+        self.assertEqual(len(rows), 21)
+        self.assertAlmostEqual(rows[0]["risk"], 0.1)
+        self.assertAlmostEqual(rows[-1]["risk"], 0.2)
+        self.assertAlmostEqual(rows[-1]["sharpe"], (0.08 - 0.02) / 0.2)
+        lowestRisk = min(row["risk"] for row in rows)
+        self.assertAlmostEqual(lowestRisk, calculateRisk(0.2, 0.2, 0.1, 0)["stdDev"])
+
+
+class TestStressAndReports(unittest.TestCase):
+    def setUp(self):
+        self.inputs = sampleInputs()
+        self.inputs["annualVolatility"] = 0.15
+        self.stressResults = runStressTest(self.inputs, 0.15, 500, seed=5)
+
+    def testCrashLowersBalance(self):
+        base, earlyCrash, lateCrash, lowReturns, highInflation = self.stressResults
+        self.assertLess(earlyCrash["median"], base["median"])
+        self.assertLess(lateCrash["median"], earlyCrash["median"])  # late crash hits more money
+        self.assertLess(lowReturns["median"], base["median"])
+        self.assertGreater(highInflation["goal"], base["goal"])
+
+    def testCrashWithNoVolatility(self):
+        # One -30% month at the very end: balance before the last month * 0.7 + deposit
+        normal = runSimulation(1000, 0, 0, 0, 1, 1, seed=1)["balances"][0, -1]
+        crashed = runSimulation(1000, 0, 0, 0, 1, 1, seed=1, crashMonth=12)["balances"][0, -1]
+        self.assertAlmostEqual(crashed, normal * 0.7)
+
+    def testSaveAndLoadScenario(self):
+        scenario = {"currentSavings": "10000", "years": "10"}
+        filePath = os.path.join(tempfile.mkdtemp(), "plan.json")
+        saveScenario(filePath, scenario)
+        self.assertEqual(loadScenario(filePath, ["currentSavings", "years"]), scenario)
+        with self.assertRaises(ValueError):
+            loadScenario(filePath, ["currentSavings", "goalAmount"])
+
+    def testLoadBadFile(self):
+        filePath = os.path.join(tempfile.mkdtemp(), "bad.json")
+        with open(filePath, "w") as file:
+            file.write("not json")
+        with self.assertRaises(ValueError):
+            loadScenario(filePath, ["years"])
+
+    def testExportAndReport(self):
+        settings = {"cashRate": 0.04, "asset2Return": 0.04, "asset2Volatility": 0.06,
+                    "riskyWeight": 0.6, "correlation": 0.2, "numSimulations": 500}
+        strategyResults, portfolioRisk = compareStrategies(self.inputs, self.inputs | settings, seed=3)
+        filePath = os.path.join(tempfile.mkdtemp(), "compare.csv")
+        exportComparison(filePath, strategyResults)
+        with open(filePath) as file:
+            self.assertEqual(len(file.readlines()), 4)
+
+        simSummary = summarizeResults(runSimulation(10000, 500, 0.07, 0.15, 10, 500, seed=3), 100000)
+        report = "\n".join(createReport(self.inputs, calculateGoal(self.inputs), simSummary,
+                                         strategyResults, self.stressResults))
+        best = max(strategyResults, key=lambda result: result["probability"])
+        self.assertIn("RECOMMENDATION", report)
+        self.assertIn(best["name"] + " gives the best chance", report)
 
 
 if __name__ == "__main__":
